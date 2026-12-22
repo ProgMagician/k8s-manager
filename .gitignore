@@ -1,0 +1,25 @@
+# ==================== 敏感凭证 ====================
+backend/config/kubeconfig
+*.kubeconfig
+kubeconfig
+
+# ==================== 编译产物 ====================
+# 本地编译的二进制不入库（线上由 /opt/cicd 构建机产出并推 Harbor）
+backend/k8s-manager.exe
+backend/backend.exe
+backend/k8s-manager
+build/k8s-manager-linux
+build/*.tar.gz
+backend/server.log
+backend/static/
+frontend/dist/
+frontend/node_modules/
+
+# ==================== 系统文件 ====================
+.DS_Store
+Thumbs.db
+*.log
+
+# ==================== 本地验证临时产物（不进部署仓库） ====================
+pod-monitor-source.tar.gz
+pod-monitor-ui.png

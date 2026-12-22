@@ -1,0 +1,248 @@
+{
+  "version": "2026-11-30-fusion-v1",
+  "sources": [
+    { "doc": "安迪苏云原生平台交流 V1.5", "section": "P7 产品族 / P9 技术架构 / P11 多租户 RBAC / P12 网络 / P13 存储 / P14 安全 / P16 组件市场 / P17-P19 数据服务 / P21-P23 业务连续性 / P28 MySQL HA / P29 日志 / P30 存储 / P31 服务暴露" },
+    { "doc": "边缘计算方案", "section": "云边协同 / 边缘自治 / 应用批量下发 / 海量节点接入 / 适配不同组网环境" },
+    { "doc": "全栈容灾方案", "section": "平台/数据/应用/服务/发布/网络六层容灾 / 管理集群容灾 / 业务集群双活 / 镜像仓库容灾 / 中间件主备监控指标" }
+  ],
+  "centers": [
+    {
+      "id": "primary",
+      "name": "主中心（本地 VMware 机房）",
+      "role": "当前主中心",
+      "network": "192.0.2.0/24",
+      "vip": "192.0.2.200:18080",
+      "rtoMinutes": 20,
+      "rpoMinutes": 0,
+      "docRef": "PPT P22 / 全栈容灾 P7",
+      "note": "RTO/RPO 为文档目标值，未经过现场切换演练验证"
+    },
+    {
+      "id": "cloud-edge",
+      "name": "云边站点（阿里云 198.51.100.10）",
+      "role": "边缘节点（已纳管）",
+      "network": "WireGuard 10.8.0.0/24，UDP 51820",
+      "vip": "198.51.100.10:18081",
+      "rtoMinutes": 0,
+      "rpoMinutes": 0,
+      "docRef": "边缘计算方案 P11-P16",
+      "note": "当前作为 k8s-cloud01 worker 接入；尚未建设独立边缘管理集群"
+    },
+    {
+      "id": "dr-site",
+      "name": "异地灾备中心",
+      "role": "规划中（未建设）",
+      "network": "待定",
+      "vip": "待定",
+      "rtoMinutes": 20,
+      "rpoMinutes": 0,
+      "docRef": "PPT P22 / 全栈容灾 P26",
+      "note": "文档规划的管理集群容灾与逃生场景，当前现场未建设，不做健康承诺"
+    }
+  ],
+  "layers": [
+    {
+      "key": "platform",
+      "name": "平台层",
+      "docRef": "PPT P22 / 全栈容灾 P7",
+      "target": "管理集群容灾 + 业务集群双活；ETCD Global 元数据同步（RTO<20min）",
+      "signal": "nodes"
+    },
+    {
+      "key": "data",
+      "name": "数据层",
+      "docRef": "全栈容灾 P12/P14/P16/P18",
+      "target": "MySQL/Redis/Kafka 主备，容灾 5 级，RTO/RPO 分钟级",
+      "signal": "statefulsets"
+    },
+    {
+      "key": "app",
+      "name": "应用层",
+      "docRef": "PPT P21 / 全栈容灾 P3",
+      "target": "应用多副本 + 跨集群调度 + 故障自愈",
+      "signal": "deployments"
+    },
+    {
+      "key": "service",
+      "name": "服务层",
+      "docRef": "全栈容灾 P20-P22",
+      "target": "Service Mesh 跨集群服务注册与双活流量调度",
+      "signal": "services"
+    },
+    {
+      "key": "release",
+      "name": "发布层",
+      "docRef": "全栈容灾 P9 / PPT P23",
+      "target": "主备 Harbor 各 1 VIP + IP 同步镜像；发布流水线多活",
+      "signal": "harbor"
+    },
+    {
+      "key": "network",
+      "name": "网络层",
+      "docRef": "PPT P21 / 全栈容灾 P6-P8",
+      "target": "GSLB/智能 DNS 跨中心流量调度，同机房<5ms、跨机房<10ms",
+      "signal": "networkpolicies"
+    }
+  ],
+  "sites": [
+    {
+      "id": "local-main",
+      "name": "本地中心站点",
+      "kind": "中心集群",
+      "region": "VMware 宿主机 192.0.2.1",
+      "network": "192.0.2.0/24，Keepalived VIP 192.0.2.200",
+      "mode": "集中运维",
+      "nodeMatch": ["*"],
+      "docRef": "边缘计算方案 P14-P16",
+      "note": "包含 3 master + node01 + node02；node02 为用户主动关机，按约定不干预"
+    },
+    {
+      "id": "cloud-edge",
+      "name": "阿里云边缘节点",
+      "kind": "云端扩展节点",
+      "region": "阿里云 198.51.100.10",
+      "network": "WireGuard 10.8.0.2/24 ↔ master01 10.8.0.1/24，UDP 51820",
+      "mode": "云边协同（已纳管）",
+      "nodeMatch": ["k8s-cloud01"],
+      "docRef": "边缘计算方案 P11-P16",
+      "note": "kubeadm join 纳管，镜像经 Harbor + WireGuard 拉取"
+    },
+    {
+      "id": "edge-standby",
+      "name": "独立边缘自治站点",
+      "kind": "规划中",
+      "region": "待定",
+      "network": "待定（文档建议 Internet/专线/VPN 多组网适配）",
+      "mode": "边缘自治（规划）",
+      "nodeMatch": [],
+      "docRef": "边缘计算方案 P12/P14",
+      "note": "文档规划：断网业务不中断、日志监控边缘暂存、Chart 批量下发；当前未建设"
+    }
+  ],
+  "dataServices": [
+    {
+      "name": "prometheus-monitoring-kube-prometheus-prometheus",
+      "namespace": "monitoring",
+      "kind": "statefulset",
+      "type": "监控时序库",
+      "mode": "单集群",
+      "primary": "10.96.0.10:9090",
+      "standby": "未配置",
+      "docRef": "PPT P17 / 全栈容灾 P16",
+      "metrics": []
+    },
+    {
+      "name": "alertmanager-monitoring-kube-prometheus-alertmanager",
+      "namespace": "monitoring",
+      "kind": "statefulset",
+      "type": "告警中心",
+      "mode": "单集群",
+      "primary": "10.96.0.11:9093",
+      "standby": "未配置",
+      "docRef": "告警风暴治理方案",
+      "metrics": []
+    },
+    {
+      "name": "elasticsearch",
+      "namespace": "logging",
+      "kind": "deployment",
+      "type": "日志检索",
+      "mode": "单副本绑定 master01",
+      "primary": "ClusterIP（logging）",
+      "standby": "未配置",
+      "docRef": "PPT P29 / 全栈容灾 P26",
+      "metrics": []
+    },
+    {
+      "name": "quizdb-std",
+      "namespace": "default",
+      "kind": "statefulset",
+      "type": "题库站业务库",
+      "mode": "单集群",
+      "primary": "cluster.local",
+      "standby": "未配置",
+      "docRef": "PPT P28",
+      "metrics": []
+    },
+    {
+      "name": "argocd-redis",
+      "namespace": "argocd",
+      "kind": "deployment",
+      "type": "缓存",
+      "mode": "单集群",
+      "primary": "cluster.local",
+      "standby": "未配置",
+      "docRef": "PPT P19（Redis 哨兵/集群模式为文档规划）",
+      "metrics": []
+    },
+    {
+      "name": "Harbor",
+      "namespace": "",
+      "kind": "external",
+      "type": "镜像仓库",
+      "mode": "单点（master01:18002）",
+      "primary": "192.0.2.10:18002",
+      "standby": "未配置（文档规划主备 VIP + 同步复制）",
+      "docRef": "全栈容灾 P9 / PPT P23",
+      "metrics": []
+    },
+    {
+      "name": "MySQL MGR 容灾监控（模板）",
+      "namespace": "",
+      "kind": "external",
+      "type": "数据库主备模板",
+      "mode": "文档规划：MGR 自动选主 / 半同步",
+      "primary": "待现场登记",
+      "standby": "待现场登记",
+      "docRef": "全栈容灾 P14 / PPT P28",
+      "metrics": [
+        { "key": "semi_sync_status", "label": "半同步状态", "expr": "repl_semi_sync_master_status", "unit": "" },
+        { "key": "read_only", "label": "只读标记", "expr": "read_only", "unit": "" }
+      ]
+    },
+    {
+      "name": "Redis 主备监控（模板）",
+      "namespace": "",
+      "kind": "external",
+      "type": "缓存主备模板",
+      "mode": "文档规划：哨兵/Cluster",
+      "primary": "待现场登记",
+      "standby": "待现场登记",
+      "docRef": "全栈容灾 P16",
+      "metrics": [
+        { "key": "sync_percent", "label": "同步进度", "expr": "SyncProcessPercent", "unit": "%" },
+        { "key": "slave_delay", "label": "主从延迟", "expr": "SlaveDelayOffset", "unit": "offset" }
+      ]
+    },
+    {
+      "name": "Kafka 容灾监控（模板）",
+      "namespace": "",
+      "kind": "external",
+      "type": "消息主备模板",
+      "mode": "文档规划：跨机房主备",
+      "primary": "待现场登记",
+      "standby": "待现场登记",
+      "docRef": "全栈容灾 P18",
+      "metrics": [
+        { "key": "records_lag", "label": "消费滞后", "expr": "records_lag", "unit": "条" }
+      ]
+    }
+  ],
+  "tenants": [
+    { "namespace": "quiz", "tenant": "题库站", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "music", "tenant": "音乐站", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "english", "tenant": "英语学习站", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "japanese", "tenant": "日语学习站", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "portal", "tenant": "服务导航", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "niubwaf", "tenant": "WAF 安全网关", "env": "生产", "mode": "专享资源（建议）", "docRef": "PPT P11/P14" },
+    { "namespace": "aiops", "tenant": "AIOps 引擎", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "monitoring", "tenant": "监控平台", "env": "生产", "mode": "专享资源（建议）", "docRef": "PPT P11" },
+    { "namespace": "logging", "tenant": "日志平台", "env": "生产", "mode": "专享资源（建议）", "docRef": "PPT P11/P29" },
+    { "namespace": "devops-tools", "tenant": "DevOps 工具链", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "argocd", "tenant": "GitOps 发布", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "gitlab", "tenant": "代码仓库", "env": "生产", "mode": "专享资源（建议）", "docRef": "PPT P11" },
+    { "namespace": "jenkins", "tenant": "CI 构建", "env": "生产", "mode": "共享资源", "docRef": "PPT P11" },
+    { "namespace": "ingress-nginx", "tenant": "入口网关", "env": "基础设施", "mode": "专享资源（建议）", "docRef": "PPT P31" },
+    { "namespace": "local-path-storage", "tenant": "本地存储", "env": "基础设施", "mode": "专享资源（建议）", "docRef": "PPT P13/P30" }
+  ]
+}

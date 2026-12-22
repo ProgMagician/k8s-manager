@@ -1,0 +1,167 @@
+{
+  "version": "2026-12-01",
+  "sourceHost": "198.51.100.10",
+  "note": "IP 归属地为人工核实信息，攻击次数/时段为采集器实测；加固命令仅为预案文本，系统不会自动执行。",
+  "ipGeo": {
+    "203.0.113.11": "广东广州·移动（已知可信）",
+    "203.0.113.12": "广东东莞·移动（已知可信）",
+    "203.0.113.21": "孟加拉·达卡（境外攻击源）",
+    "203.0.113.22": "越南·河内（境外攻击源）",
+    "203.0.113.23": "英国（境外攻击源）",
+    "203.0.113.24": "广东广州·移动（需核实）",
+    "203.0.113.25": "北京·火山引擎（云主机扫描）",
+    "203.0.113.26": "江苏南京·联通（需核实）",
+    "203.0.113.27": "英国（境外攻击源）",
+    "203.0.113.28": "境外云主机（需核实）",
+    "203.0.113.29": "国内云主机（需核实）",
+    "203.0.113.30": "国内云主机（需核实）",
+    "203.0.113.31": "国内云主机（需核实）",
+    "10.8.0.1": "WireGuard 内网 master01（内网探查）"
+  },
+  "hardening": [
+    {
+      "id": "H1",
+      "title": "安全组限制 22 端口来源 IP（最优先）",
+      "priority": "P0",
+      "risk": "公网 22 端口长期遭爆破，境外 IP 322 次/日；白名单来源仅两处广东移动",
+      "command": "阿里云控制台 → ECS 安全组 → 入方向：仅放行 203.0.113.11/32 与 203.0.113.12/32 的 TCP 22，删除 0.0.0.0/0 的 22 规则",
+      "verify": "从白名单 IP 外任一主机 telnet 198.51.100.10 22 应不通"
+    },
+    {
+      "id": "H2",
+      "title": "禁用 root 密码登录，改用密钥",
+      "priority": "P0",
+      "risk": "当前 root 密码登录成功 112 次，一旦密码泄露即完全失守；爆破用户名中 root 出现 110 次",
+      "command": "echo 'PermitRootLogin prohibit-password' >> /etc/ssh/sshd_config && echo 'PasswordAuthentication no' >> /etc/ssh/sshd_config && systemctl restart sshd（务必先确认密钥可登录再执行）",
+      "verify": "sshd -T | grep -E 'permitrootlogin|passwordauthentication'"
+    },
+    {
+      "id": "H3",
+      "title": "部署 fail2ban 自动拉黑",
+      "priority": "P1",
+      "risk": "单 IP 单日 322 次试探，人工响应滞后；攻击集中在特定时段呈脉冲式",
+      "command": "yum install -y fail2ban && cp /etc/fail2ban/jail.conf /etc/fail2ban/jail.local && systemctl enable --now fail2ban（配置 maxretry=5, bantime=86400）",
+      "verify": "fail2ban-client status sshd"
+    },
+    {
+      "id": "H4",
+      "title": "SSH 改非标准端口 + 修改 root 密码",
+      "priority": "P1",
+      "risk": "降低自动化扫描命中率；当前密码为弱口令风险",
+      "command": "修改 /etc/ssh/sshd_config 的 Port 为高位端口并同步安全组；passwd root 设置强口令（16 位以上含大小写数字符号）",
+      "verify": "新端口可登录、旧端口不通、密码强度校验通过"
+    },
+    {
+      "id": "H5",
+      "title": "保留并集中审计日志",
+      "priority": "P2",
+      "risk": "当前 /var/log/secure 单文件，日志轮转后历史攻击证据丢失",
+      "command": "配置 logrotate 保留 90 天，并把 ssh-audit.json 采集结果纳入平台审计留痕",
+      "verify": "ls -la /opt/k8s-manager/data/ssh-audit.json 且平台安全页有采集时间"
+    }
+  ],
+  "investigation": [
+    {
+      "id": "S1",
+      "title": "取证：拉取原始日志",
+      "method": "master01 用 paramiko 只读读取 ECS 的 /var/log/secure，不改动任何配置；字段白名单重组后展示，不含口令明文",
+      "evidenceTemplate": "本次解析原始日志 {logLines} 行，采集时间见页面顶部"
+    },
+    {
+      "id": "S2",
+      "title": "定范围：失败与成功分类计数",
+      "method": "正则匹配 Failed password / Accepted，分别统计；单 IP 失败用 from 字段聚合",
+      "evidenceTemplate": "失败登录 {totalFailed} 次，成功登录 {totalSuccess} 次"
+    },
+    {
+      "id": "S3",
+      "title": "锁来源：攻击 IP 画像",
+      "method": "按来源 IP 倒序取 TOP20，归属地人工核实并与实测次数分列",
+      "evidenceTemplate": "最高频来源 {topIP} 共 {topIPCount} 次失败"
+    },
+    {
+      "id": "S4",
+      "title": "查手法：用户名字典试探",
+      "method": "解析 invalid user / for 用户名，统计高频试探账户",
+      "evidenceTemplate": "最高频试探用户名 {topUser} 共 {topUserCount} 次"
+    },
+    {
+      "id": "S5",
+      "title": "对时段：定位攻击脉冲",
+      "method": "按小时聚合失败次数，找峰值时段",
+      "evidenceTemplate": "{peakHour}:00 为攻击峰值，失败 {peakCount} 次"
+    },
+    {
+      "id": "S6",
+      "title": "验基线：核对成功登录来源",
+      "method": "成功 IP 与人工可信名单比对；非白名单成功视为疑似失陷信号",
+      "evidenceTemplate": "可信来源 {trustedCount} 个，未登记来源 {unknownCount} 个"
+    }
+  ],
+  "rootCause": [
+    {
+      "id": "R1",
+      "layer": "直接原因",
+      "finding": "公网 22 端口对全网开放，且 root 账户允许密码认证",
+      "evidenceTemplate": "日志累计失败 {totalFailed} 次，其中 root 试探 {rootTries} 次",
+      "certainty": "实测推断",
+      "conclusion": "攻击面直接暴露，弱口令或常见口令会被反复试探；白名单 + 禁 root 密码登录是根治手段。"
+    },
+    {
+      "id": "R2",
+      "layer": "放大因素",
+      "finding": "缺少 fail2ban / 失败锁定机制，单 IP 可长时间高频重试而不被阻断",
+      "evidenceTemplate": "单一来源 {topIP} 累计 {topIPCount} 次失败仍持续尝试",
+      "certainty": "实测推断",
+      "conclusion": "人工响应永远慢于自动化攻击，必须把拦截前移到安全组与 fail2ban。"
+    },
+    {
+      "id": "R3",
+      "layer": "检测滞后",
+      "finding": "此前无固定采集，攻击只能事后从日志翻查，无法提前预警",
+      "evidenceTemplate": "峰值时段 {peakHour}:00 失败 {peakCount} 次，此前无实时统计",
+      "certainty": "人工研判",
+      "conclusion": "现已补每 10 分钟定时采集，页面提供时段分布；但检测只是发现，防护仍要靠白名单。"
+    },
+    {
+      "id": "R4",
+      "layer": "凭据风险",
+      "finding": "成功登录全部为密码认证，未见公钥登录记录",
+      "evidenceTemplate": "成功登录 {totalSuccess} 次，公钥登录 {pubkeyCount} 次",
+      "certainty": "实测推断",
+      "conclusion": "口令一旦泄露即完全失守；应改密钥登录 + 强口令，并保留应急会话验证后再关闭密码认证。"
+    }
+  ],
+  "playbook": [
+    {
+      "phase": "1. 检测",
+      "action": "每 10 分钟采集 /var/log/secure，比对失败次数基线",
+      "detail": "关注三类信号：单 IP 失败次数突增（>50/小时）、08 时脉冲式爆破、非白名单 IP 成功登录",
+      "owner": "SRE 值班"
+    },
+    {
+      "phase": "2. 研判",
+      "action": "对照白名单与归属地，判定误报 / 攻击 / 失陷",
+      "detail": "已知两处广东移动为正常；境外高频失败按攻击处置；非白名单成功登录按疑似失陷处置",
+      "owner": "SRE 值班"
+    },
+    {
+      "phase": "3. 处置",
+      "action": "攻击：安全组临时拒绝来源 IP；疑似失陷：立即改密 + 踢下线 + 查异常进程",
+      "detail": "先封禁再核查，所有操作在平台登记留痕；保留 /var/log/secure 原始证据",
+      "owner": "SRE 负责人"
+    },
+    {
+      "phase": "4. 加固",
+      "action": "落实 P0 项（安全组白名单 + 禁 root 密码登录），再补 P1/P2",
+      "detail": "改 sshd 前务必保持一个已登录会话不断开，验证新配置可用后再关闭旧会话",
+      "owner": "SRE 负责人"
+    },
+    {
+      "phase": "5. 复盘",
+      "action": "记录攻击时段/IP 变化，更新白名单与检测阈值",
+      "detail": "在平台登记加固动作，形成「发现—处置—加固」闭环证据链",
+      "owner": "SRE 负责人"
+    }
+  ]
+}
