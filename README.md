@@ -98,7 +98,7 @@
 | 网络拓扑 | ![网络拓扑](docs/screenshots/05-network-topology.png) | LAN / VIP / VPN / 公网链路与探测状态 |
 | 监控中心 | ![监控中心](docs/screenshots/06-monitoring.png) | 告警、节点指标、Target 状态与处置留痕 |
 | Helm 应用管理 | ![Helm 应用](docs/screenshots/07-helm.png) | Release 全景详情与全量备份中心 |
-| AIOps 智能运维 | ![AIOps](docs/screenshots/08-aiops.png) | 根因、基线、预测、剧本与知识库 |
+| AIOps 智能运维 | ![AIOps](docs/screenshots/08-aiops.png) | 根因、基线、预测、剧本与知识库；截图为引擎未接入时的降级状态，接入后显示健康评分与告警聚合面板 |
 
 完整界面功能说明见 [docs/UI_GUIDE.md](docs/UI_GUIDE.md)。
 
