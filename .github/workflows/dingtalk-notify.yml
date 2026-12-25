@@ -1,0 +1,140 @@
+name: DingTalk Notify
+
+on:
+  push:
+  pull_request:
+    types: [opened, reopened, closed, synchronize]
+  issues:
+    types: [opened, closed, reopened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      status:
+        description: '构建结果：success / failure / cancelled'
+        required: false
+        type: string
+        default: 'success'
+      job_name:
+        description: '构建任务名称'
+        required: false
+        type: string
+        default: 'GitHub Actions'
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send event notification to DingTalk
+        env:
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
+          EVT_NAME: ${{ github.event_name }}
+          EVT_ACTION: ${{ github.event.action }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+          SHA: ${{ github.sha }}
+          EVT_TITLE: ${{ github.event.head_commit.message || github.event.pull_request.title || github.event.issue.title || github.event.comment.body || '' }}
+          EVT_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || '' }}
+          SERVER_URL: ${{ github.server_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CALL_STATUS: ${{ inputs.status }}
+          CALL_JOB: ${{ inputs.job_name }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, hmac, json, os, time, urllib.parse, urllib.request
+
+          webhook = os.environ.get('DINGTALK_WEBHOOK', '').strip()
+          secret = os.environ.get('DINGTALK_SECRET', '').strip()
+          if not webhook:
+              print('DINGTALK_WEBHOOK empty, skip (fork PR or secret not set)')
+              raise SystemExit(0)
+
+          ts = str(int(time.time() * 1000))
+          url = webhook
+          if secret:
+              digest = hmac.new(secret.encode('utf-8'), (ts + '\n' + secret).encode('utf-8'), hashlib.sha256).digest()
+              url += '&timestamp=' + ts + '&sign=' + urllib.parse.quote_plus(base64.b64encode(digest))
+
+          evt = os.environ.get('EVT_NAME', '')
+          action = os.environ.get('EVT_ACTION', '')
+          repo = os.environ.get('REPO', '')
+          ref = os.environ.get('REF', '').replace('refs/heads/', '').replace('refs/tags/', '')
+          actor = os.environ.get('ACTOR', '')
+          sha = os.environ.get('SHA', '')[:7]
+          title = (os.environ.get('EVT_TITLE') or '').splitlines()
+          title = title[0][:120] if title else ''
+          num = os.environ.get('EVT_NUMBER', '')
+          server = os.environ.get('SERVER_URL', 'https://github.com')
+          run_url = os.environ.get('RUN_URL', '')
+          call_status = os.environ.get('CALL_STATUS', '')
+          call_job = os.environ.get('CALL_JOB', '')
+
+          if evt == 'workflow_call':
+              icon = '成功' if call_status == 'success' else ('失败' if call_status == 'failure' else call_status or '完成')
+              lines = [
+                  '### GitHub 构建通知 · %s' % repo,
+                  '**结果**：%s　|　**任务**：%s' % (icon, call_job),
+              ]
+              if actor:
+                  lines.append('**触发人**：`%s`' % actor)
+              if ref:
+                  lines.append('**分支**：`%s`' % ref)
+              if sha:
+                  lines.append('**提交**：`%s`' % sha)
+              if run_url:
+                  lines.append('[查看 Actions 运行](%s)' % run_url)
+              dtitle = 'GitHub 构建%s · %s' % (icon, repo)
+          else:
+              names = {
+                  'push': '代码推送',
+                  'pull_request': 'Pull Request',
+                  'issues': 'Issue',
+                  'issue_comment': '评论',
+                  'workflow_dispatch': '手动触发',
+              }
+              acts = {'opened': '新建', 'closed': '关闭', 'reopened': '重新打开', 'synchronize': '更新'}
+              e_name = names.get(evt, evt)
+              a_name = acts.get(action, action)
+              lines = ['### GitHub 通知 · %s' % repo, '**事件**：%s%s' % (e_name, (' · ' + a_name) if a_name else '')]
+              detail = []
+              if ref:
+                  detail.append('分支 `%s`' % ref)
+              if sha:
+                  detail.append('提交 `%s`' % sha)
+              if actor:
+                  detail.append('操作人 `%s`' % actor)
+              if num:
+                  detail.append('编号 `#%s`' % num)
+              if detail:
+                  lines.append(' '.join(detail))
+              if title:
+                  lines.append('**内容**：%s' % title)
+              link = server + '/' + repo
+              if evt == 'push' and ref:
+                  link = server + '/' + repo + '/tree/' + ref
+              elif num and evt in ('pull_request', 'issues'):
+                  link = server + '/' + repo + ('/pull/' if evt == 'pull_request' else '/issues/') + num
+              elif run_url:
+                  link = run_url
+              lines.append('[查看 GitHub 详情](%s)' % link)
+              dtitle = 'GitHub %s · %s' % (e_name, repo)
+
+          payload = {'msgtype': 'markdown', 'markdown': {'title': dtitle, 'text': '\n\n'.join(lines)}}
+          req = urllib.request.Request(
+              url,
+              data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+              headers={'Content-Type': 'application/json; charset=utf-8'},
+          )
+          resp = urllib.request.urlopen(req, timeout=15)
+          body = resp.read().decode('utf-8', 'replace')
+          print('DINGTALK:', body)
+          if json.loads(body).get('errcode') != 0:
+              raise SystemExit(1)
+          PY
